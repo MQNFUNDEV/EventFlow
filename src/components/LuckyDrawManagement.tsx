@@ -370,8 +370,8 @@ export default function LuckyDrawManagement() {
     let cancelled = false
     void supabase.from('display_state').select('payload').eq('id', 1).maybeSingle().then(({ data }) => { if (!cancelled) { setCategories(readParticipantCategories(data?.payload)); const payload = data?.payload && typeof data.payload === 'object' ? data.payload as Record<string, unknown> : {}; const saved = payload.ic_region_rule as { enabled?: unknown; allowed_codes?: unknown } | undefined; const codes = Array.isArray(saved?.allowed_codes) ? saved.allowed_codes.filter((code): code is string => typeof code === 'string' && /^\d{2}$/.test(code)) : DEFAULT_IC_REGION_RULE.allowed_codes; setIcRegionRule({ enabled: saved?.enabled === true, allowed_codes: codes.length ? codes : DEFAULT_IC_REGION_RULE.allowed_codes }) } })
     async function loadCategoryPreview() {
-      const result = await fetchAllPages<{ participant_id: string; participants: { category: string; is_active: boolean; ic_number: string | null } | { category: string; is_active: boolean; ic_number: string | null }[] | null }>((from, to) => supabase.from('attendance')
-        .select('participant_id, participants!inner(category, is_active, ic_number)')
+      const result = await fetchAllPages<{ participant_id: string; participants: { category: string; ic_number: string | null } | { category: string; ic_number: string | null }[] | null }>((from, to) => supabase.from('attendance')
+        .select('participant_id, participants!inner(category, ic_number)')
         .eq('participants.is_active', true).order('participant_id').range(from, to))
       if (cancelled || result.error) return
       const counts = result.data.reduce((total, row) => {
@@ -382,21 +382,32 @@ export default function LuckyDrawManagement() {
       setCheckedInCounts(counts)
     }
     void loadCategoryPreview()
+    // A bulk check-in emits one Realtime event per row. Coalesce the burst into
+    // one refresh so the full attendance roster is not re-read for every row.
+    let previewRefreshTimer: number | null = null
+    const scheduleCategoryPreview = () => {
+      if (previewRefreshTimer !== null) window.clearTimeout(previewRefreshTimer)
+      previewRefreshTimer = window.setTimeout(() => {
+        previewRefreshTimer = null
+        void loadCategoryPreview()
+      }, 300)
+    }
 
     // Keep the category totals in sync while admins are checking guests in.
     // Both tables are in the Supabase Realtime publication.
     const channel = supabase
       .channel('lucky-draw-category-checkin-counts')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, () => {
-        void loadCategoryPreview()
+        scheduleCategoryPreview()
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'participants' }, () => {
-        void loadCategoryPreview()
+        scheduleCategoryPreview()
       })
       .subscribe()
 
     return () => {
       cancelled = true
+      if (previewRefreshTimer !== null) window.clearTimeout(previewRefreshTimer)
       void supabase.removeChannel(channel)
     }
   }, [icRegionRule])
