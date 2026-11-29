@@ -76,6 +76,7 @@ export default function LedDisplayOutput() {
     let lastBackgroundSignature = ''
     let transitionTimer = 0
     let visibleTimer = 0
+    let refreshInFlight = false
 
     async function syncWelcomeArtwork(payload: DisplayPayload, nextAssetsVersion: string) {
       const rawPoster = typeof payload.welcome_poster === 'string' ? payload.welcome_poster : ''
@@ -179,11 +180,17 @@ export default function LedDisplayOutput() {
     }
 
     async function refreshScene() {
-      const { data, error: queryError } = await supabase.from('display_state').select('scene, payload').eq('id', 1).maybeSingle()
-      if (cancelled) return
-      if (queryError) { setError('Cannot connect to the display. Sign in with an administrator account and check the connection.'); return }
-      setError('')
-      await applyDisplayRow(data)
+      if (cancelled || document.hidden || refreshInFlight) return
+      refreshInFlight = true
+      try {
+        const { data, error: queryError } = await supabase.from('display_state').select('scene, payload').eq('id', 1).maybeSingle()
+        if (cancelled) return
+        if (queryError) { setError('Cannot connect to the display. Sign in with an administrator account and check the connection.'); return }
+        setError('')
+        await applyDisplayRow(data)
+      } finally {
+        refreshInFlight = false
+      }
     }
 
     void refreshScene()
@@ -196,10 +203,17 @@ export default function LedDisplayOutput() {
       })
       .subscribe()
 
-    const interval = window.setInterval(() => void refreshScene(), 3000)
+    // Realtime is the primary update path. Keep a low-frequency fallback for
+    // reconnects, but never poll hidden displays or overlap slow requests.
+    const interval = window.setInterval(() => void refreshScene(), 60000)
+    const handleVisibilityChange = () => { if (!document.hidden) void refreshScene() }
+    window.addEventListener('focus', handleVisibilityChange)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => {
       cancelled = true
       window.clearInterval(interval)
+      window.removeEventListener('focus', handleVisibilityChange)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
       window.clearTimeout(transitionTimer)
       window.clearTimeout(visibleTimer)
       void supabase.removeChannel(channel)
