@@ -557,10 +557,7 @@ export default function LuckyDrawManagement() {
       return
     }
 
-    const attendanceResult = await fetchAllPages<{ participant_id: string; participants: { id: string; full_name: string; participant_code: string; category: string; ic_number: string | null; is_active: boolean } | { id: string; full_name: string; participant_code: string; category: string; ic_number: string | null; is_active: boolean }[] | null }>((from, to) => supabase
-      .from('attendance')
-      .select('participant_id, participants!inner(id, full_name, participant_code, category, ic_number, is_active)')
-      .eq('participants.is_active', true).order('participant_id').range(from, to))
+    const attendanceResult = await fetchCheckedInParticipants()
     if (attendanceResult.error) {
       setError(attendanceResult.error.message)
       setLoading(false)
