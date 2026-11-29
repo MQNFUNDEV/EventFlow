@@ -106,9 +106,8 @@ export default function AttendanceManagement() {
       const savedCodes = Array.isArray(savedRule?.allowed_codes) ? savedRule.allowed_codes.filter((code): code is string => typeof code === 'string' && /^\d{2}$/.test(code)) : DEFAULT_IC_REGION_RULE.allowed_codes
       setIcRegionRule({ enabled: typeof savedRule?.enabled === 'boolean' ? savedRule.enabled : DEFAULT_IC_REGION_RULE.enabled, allowed_codes: savedCodes.length ? savedCodes : DEFAULT_IC_REGION_RULE.allowed_codes })
     })
-    void loadData()
     return () => { cancelled = true }
-  }, [loadData])
+  }, [])
 
   useEffect(() => {
     let hasSubscribed = false
@@ -138,9 +137,9 @@ export default function AttendanceManagement() {
         })
       })
       .subscribe((status) => {
-        // The initial load is started once above; only reconnects need another read.
+        // The first subscription performs the initial load; reconnects reconcile again.
         if (status === 'SUBSCRIBED') {
-          if (hasSubscribed) scheduleLoad()
+          scheduleLoad()
           hasSubscribed = true
         }
       })
