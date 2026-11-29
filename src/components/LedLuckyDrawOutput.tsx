@@ -70,8 +70,7 @@ export default function LedLuckyDrawOutput({ categories = DEFAULT_PARTICIPANT_CA
   }
 
   useEffect(() => {
-    // Sound is always enabled for Lucky Box output; attempt autoplay and resume on user interaction if the browser blocks it.
-    unlockOutputAudio()
+    // Audio is unlocked only from the visible pointer interaction below; browsers block autoplay.
     let active = true
     async function loadBoxState() {
       const { data } = await supabase.from('display_state').select('payload').eq('id', 1).maybeSingle()
@@ -90,8 +89,13 @@ export default function LedLuckyDrawOutput({ categories = DEFAULT_PARTICIPANT_CA
       })
     }
     void loadBoxState()
-    const timer = window.setInterval(() => { void loadBoxState() }, 650)
-    return () => { active = false; window.clearInterval(timer) }
+    const channel = supabase
+      .channel('led-lucky-box-state')
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'display_state', filter: 'id=eq.1' }, () => { void loadBoxState() })
+      .subscribe()
+    // Realtime handles normal updates; this slow fallback only repairs missed reconnect events.
+    const timer = window.setInterval(() => { void loadBoxState() }, 30000)
+    return () => { active = false; window.clearInterval(timer); void supabase.removeChannel(channel) }
   }, [])
 
   useEffect(() => {
@@ -170,8 +174,14 @@ export default function LedLuckyDrawOutput({ categories = DEFAULT_PARTICIPANT_CA
       }
     }
     void pollWinner()
-    const timer = window.setInterval(() => { void pollWinner() }, 900)
-    return () => { active = false; window.clearInterval(timer) }
+    const channel = supabase
+      .channel('led-lucky-winner-state')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'draw_rounds' }, () => { void pollWinner() })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'draw_winners' }, () => { void pollWinner() })
+      .subscribe()
+    // Keep a low-frequency safety refresh; winner and round changes arrive via Realtime.
+    const timer = window.setInterval(() => { void pollWinner() }, 15000)
+    return () => { active = false; window.clearInterval(timer); void supabase.removeChannel(channel) }
   }, [boxState.phase])
 
   const themeStyle = {
