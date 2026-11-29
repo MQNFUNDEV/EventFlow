@@ -83,11 +83,11 @@ export default function AttendanceManagement() {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const loadData = useCallback(async () => {
-    setError('')
     const [participantResult, checkInResult] = await Promise.all([
       fetchActiveParticipants(),
       fetchAttendanceRows(),
     ])
+    setError('')
     if (participantResult.error) setError(participantResult.error.message)
     else setParticipants(participantResult.data)
     const checkInLoadError = checkInResult.error
@@ -106,10 +106,19 @@ export default function AttendanceManagement() {
       const savedCodes = Array.isArray(savedRule?.allowed_codes) ? savedRule.allowed_codes.filter((code): code is string => typeof code === 'string' && /^\d{2}$/.test(code)) : DEFAULT_IC_REGION_RULE.allowed_codes
       setIcRegionRule({ enabled: typeof savedRule?.enabled === 'boolean' ? savedRule.enabled : DEFAULT_IC_REGION_RULE.enabled, allowed_codes: savedCodes.length ? savedCodes : DEFAULT_IC_REGION_RULE.allowed_codes })
     })
-    return () => { cancelled = true }
-  }, [])
+    // Start the initial data read independently of Realtime. If the socket is
+    // unavailable, operators can still use the Attendance page normally.
+    const initialLoadTimer = window.setTimeout(() => {
+      if (!cancelled) void loadData()
+    }, 0)
+    return () => {
+      cancelled = true
+      window.clearTimeout(initialLoadTimer)
+    }
+  }, [loadData])
 
   useEffect(() => {
+    let hasSubscribed = false
     let refreshTimer: number | null = null
     const scheduleLoad = () => {
       if (refreshTimer !== null) window.clearTimeout(refreshTimer)
@@ -136,9 +145,10 @@ export default function AttendanceManagement() {
         })
       })
       .subscribe((status) => {
-        // The first subscription performs the initial load; reconnects reconcile again.
+        // The initial read is independent; only reconnects need a Realtime refresh.
         if (status === 'SUBSCRIBED') {
-          scheduleLoad()
+          if (hasSubscribed) scheduleLoad()
+          hasSubscribed = true
         }
       })
 
