@@ -204,9 +204,7 @@ function App() {
     async function loadDashboardMetrics() {
       setDashboardLoading(true)
       setDashboardError('')
-      const [total, checkedIn, recent, recentWinners, eventSettings, categoryParticipants, categoryAttendance] = await Promise.all([
-        supabase.from('participants').select('id', { count: 'exact', head: true }).eq('is_active', true),
-        supabase.from('attendance').select('participant_id, participants!inner(id)', { count: 'exact', head: true }).eq('participants.is_active', true),
+      const [recent, recentWinners, eventSettings, categoryParticipants, categoryAttendance] = await Promise.all([
         supabase.from('attendance').select('participant_id, checked_in_at, participants!inner(full_name, category, is_active)').eq('participants.is_active', true).order('checked_in_at', { ascending: false }).limit(5),
         supabase.from('draw_winners').select('id, drawn_at, notes, status, participants!inner(full_name, category), draw_rounds!inner(name, pool_type)').eq('notes', 'Confirmed by operator').order('drawn_at', { ascending: false }).limit(5),
         supabase.from('display_state').select('payload').eq('id', 1).maybeSingle(),
@@ -220,7 +218,7 @@ function App() {
         setEventDate(typeof payload.event_date === 'string' ? payload.event_date.trim() : '')
         setEventLocation(typeof payload.event_location === 'string' ? payload.event_location.trim() : '')
       }
-      const queryError = total.error ?? checkedIn.error ?? recent.error ?? recentWinners.error ?? categoryParticipants.error ?? categoryAttendance.error
+      const queryError = recent.error ?? recentWinners.error ?? categoryParticipants.error ?? categoryAttendance.error
       if (queryError) {
         setDashboardError(queryError.message)
         setDashboardMetrics(null)
@@ -255,9 +253,11 @@ function App() {
           const participant = Array.isArray(row.participants) ? row.participants[0] : row.participants
           if (participant?.category) attendanceCounts.set(participant.category, (attendanceCounts.get(participant.category) ?? 0) + 1)
         }
+        const totalParticipants = [...participantCounts.values()].reduce((sum, count) => sum + count, 0)
+        const checkedInTotal = [...attendanceCounts.values()].reduce((sum, count) => sum + count, 0)
         setDashboardMetrics({
-          totalParticipants: total.count ?? 0,
-          checkedIn: checkedIn.count ?? 0,
+          totalParticipants,
+          checkedIn: checkedInTotal,
           categoryStats: categories.map((category) => ({ id: category.id, name: category.name, total: participantCounts.get(category.id) ?? 0, checkedIn: attendanceCounts.get(category.id) ?? 0 })),
           recentActivity: [...checkInActivity, ...winnerActivity]
             .sort((a, b) => new Date(b.occurred_at).getTime() - new Date(a.occurred_at).getTime())
