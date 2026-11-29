@@ -145,6 +145,25 @@ async function fetchAllAttendanceIds(): Promise<{ data: { participant_id: string
   }
 }
 
+async function fetchAllParticipantsByCreatedAt(): Promise<{ data: Participant[]; error: { message: string } | null }> {
+  const rows: Participant[] = []
+  let cursor: { created_at: string; id: string } | null = null
+  for (;;) {
+    let query = supabase.from('participants')
+      .select('*').order('created_at', { ascending: false }).order('id').limit(1000)
+    if (cursor) {
+      query = query.or(`created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.gt.${cursor.id})`)
+    }
+    const { data, error } = await query
+    if (error) return { data: rows, error }
+    const page = (data ?? []) as Participant[]
+    rows.push(...page)
+    if (page.length < 1000) return { data: rows, error: null }
+    const last = page[page.length - 1]
+    cursor = { created_at: last.created_at, id: last.id }
+  }
+}
+
 export default function ParticipantManagement({
   currentRole,
   eventName,
@@ -210,7 +229,7 @@ export default function ParticipantManagement({
 
   const loadParticipants = useCallback(async (): Promise<Participant[] | null> => {
     const [participantResult, attendanceResult] = await Promise.all([
-      fetchAllPages<Participant>((from, to) => supabase.from('participants').select('*').order('created_at', { ascending: false }).order('id').range(from, to)),
+      fetchAllParticipantsByCreatedAt(),
       fetchAllAttendanceIds(),
     ])
     if (participantResult.error) setError(participantResult.error.message)
