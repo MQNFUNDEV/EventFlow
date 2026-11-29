@@ -112,13 +112,21 @@ export default function AttendanceManagement() {
 
   useEffect(() => {
     let hasSubscribed = false
+    let refreshTimer: number | null = null
+    const scheduleLoad = () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer)
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null
+        void loadData()
+      }, 300)
+    }
     const channel = supabase
       .channel('eventflow-attendance-sync')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'participants' }, () => {
-        void loadData()
+        scheduleLoad()
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, () => {
-        void loadData()
+        scheduleLoad()
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'display_state' }, () => {
         void supabase.from('display_state').select('payload').eq('id', 1).maybeSingle().then(({ data }) => {
@@ -132,12 +140,13 @@ export default function AttendanceManagement() {
       .subscribe((status) => {
         // The initial load is started once above; only reconnects need another read.
         if (status === 'SUBSCRIBED') {
-          if (hasSubscribed) void loadData()
+          if (hasSubscribed) scheduleLoad()
           hasSubscribed = true
         }
       })
 
     return () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer)
       void supabase.removeChannel(channel)
     }
   }, [loadData])
