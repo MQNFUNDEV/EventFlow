@@ -18,6 +18,43 @@ async function fetchAllPages<T>(fetchPage: (from: number, to: number) => Promise
 
 type PoolType = string
 type Participant = { id: string; full_name: string; participant_code: string; category: string; ic_number: string | null }
+type CategoryAttendanceRow = { participant_id: string; participants: { category: string; ic_number: string | null } | { category: string; ic_number: string | null }[] | null }
+type FullAttendanceRow = { participant_id: string; participants: { id: string; full_name: string; participant_code: string; category: string; ic_number: string | null; is_active: boolean } | { id: string; full_name: string; participant_code: string; category: string; ic_number: string | null; is_active: boolean }[] | null }
+
+async function fetchCheckedInCategoryRows(): Promise<{ data: CategoryAttendanceRow[]; error: { message: string } | null }> {
+  const rows: CategoryAttendanceRow[] = []
+  let cursor: string | null = null
+  for (;;) {
+    let query = supabase.from('attendance')
+      .select('participant_id, participants!inner(category, ic_number)')
+      .eq('participants.is_active', true).order('participant_id').limit(1000)
+    if (cursor) query = query.gt('participant_id', cursor)
+    const { data, error } = await query
+    if (error) return { data: rows, error }
+    const page = (data ?? []) as unknown as CategoryAttendanceRow[]
+    rows.push(...page)
+    if (page.length < 1000) return { data: rows, error: null }
+    cursor = page[page.length - 1].participant_id
+  }
+}
+
+async function fetchCheckedInParticipants(): Promise<{ data: FullAttendanceRow[]; error: { message: string } | null }> {
+  const rows: FullAttendanceRow[] = []
+  let cursor: string | null = null
+  for (;;) {
+    let query = supabase.from('attendance')
+      .select('participant_id, participants!inner(id, full_name, participant_code, category, ic_number, is_active)')
+      .eq('participants.is_active', true).order('participant_id').limit(1000)
+    if (cursor) query = query.gt('participant_id', cursor)
+    const { data, error } = await query
+    if (error) return { data: rows, error }
+    const page = (data ?? []) as unknown as FullAttendanceRow[]
+    rows.push(...page)
+    if (page.length < 1000) return { data: rows, error: null }
+    cursor = page[page.length - 1].participant_id
+  }
+}
+
 type QueueEntry = { id: string; participant_id: string; queue_position: number; queue_status: 'available' | 'pending' | 'collected' | 'skipped'; participant: Omit<Participant, 'ic_number'> }
 type Winner = { id: string; participant_id: string; status: 'pending' | 'collected' | 'skipped'; drawn_at: string; notes: string | null; participant: { full_name: string; category: string }; round: { name: string; pool_type: PoolType } }
 type ThemePayload = { theme_colors?: unknown }
@@ -370,9 +407,7 @@ export default function LuckyDrawManagement() {
     let cancelled = false
     void supabase.from('display_state').select('payload').eq('id', 1).maybeSingle().then(({ data }) => { if (!cancelled) { setCategories(readParticipantCategories(data?.payload)); const payload = data?.payload && typeof data.payload === 'object' ? data.payload as Record<string, unknown> : {}; const saved = payload.ic_region_rule as { enabled?: unknown; allowed_codes?: unknown } | undefined; const codes = Array.isArray(saved?.allowed_codes) ? saved.allowed_codes.filter((code): code is string => typeof code === 'string' && /^\d{2}$/.test(code)) : DEFAULT_IC_REGION_RULE.allowed_codes; setIcRegionRule({ enabled: saved?.enabled === true, allowed_codes: codes.length ? codes : DEFAULT_IC_REGION_RULE.allowed_codes }) } })
     async function loadCategoryPreview() {
-      const result = await fetchAllPages<{ participant_id: string; participants: { category: string; ic_number: string | null } | { category: string; ic_number: string | null }[] | null }>((from, to) => supabase.from('attendance')
-        .select('participant_id, participants!inner(category, ic_number)')
-        .eq('participants.is_active', true).order('participant_id').range(from, to))
+      const result = await fetchCheckedInCategoryRows()
       if (cancelled || result.error) return
       const counts = result.data.reduce((total, row) => {
         const participant = getRelated(row.participants)
@@ -922,9 +957,7 @@ export default function LuckyDrawManagement() {
     setError('')
     setMessage('')
     const [attendanceResult, authResult] = await Promise.all([
-      fetchAllPages<{ participant_id: string; participants: { id: string; full_name: string; participant_code: string; category: string; ic_number: string | null; is_active: boolean } | { id: string; full_name: string; participant_code: string; category: string; ic_number: string | null; is_active: boolean }[] | null }>((from, to) => supabase.from('attendance')
-        .select('participant_id, participants!inner(id, full_name, participant_code, category, ic_number, is_active)')
-        .eq('participants.is_active', true).order('participant_id').range(from, to)),
+      fetchCheckedInParticipants(),
       supabase.auth.getUser(),
     ])
     const { data: authData, error: authError } = authResult
