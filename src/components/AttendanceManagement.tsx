@@ -110,7 +110,6 @@ export default function AttendanceManagement() {
   }, [])
 
   useEffect(() => {
-    let hasSubscribed = false
     let refreshTimer: number | null = null
     const scheduleLoad = () => {
       if (refreshTimer !== null) window.clearTimeout(refreshTimer)
@@ -140,7 +139,6 @@ export default function AttendanceManagement() {
         // The first subscription performs the initial load; reconnects reconcile again.
         if (status === 'SUBSCRIBED') {
           scheduleLoad()
-          hasSubscribed = true
         }
       })
 
