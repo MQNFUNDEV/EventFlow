@@ -54,6 +54,8 @@ export default function AttendanceManagement() {
   const [view, setView] = useState<'all' | 'checked_in' | 'waiting'>('all')
   const [loading, setLoading] = useState(true)
   const [savingId, setSavingId] = useState('')
+  const [selectedByCategory, setSelectedByCategory] = useState<Record<string, string[]>>({})
+  const [bulkSavingCategory, setBulkSavingCategory] = useState('')
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const loadData = useCallback(async () => {
@@ -191,6 +193,55 @@ export default function AttendanceManagement() {
     setSavingId('')
   }, [loadData])
 
+  const pendingByCategory = useMemo(() => {
+    const grouped = new Map<string, Participant[]>()
+    for (const participant of participants) {
+      if (checkInsByParticipant.has(participant.id)) continue
+      const rows = grouped.get(participant.category) ?? []
+      rows.push(participant)
+      grouped.set(participant.category, rows)
+    }
+    return grouped
+  }, [participants, checkInsByParticipant])
+
+  const toggleCategorySelection = (categoryId: string, participantIds: string[]) => {
+    setSelectedByCategory((current) => ({
+      ...current,
+      [categoryId]: current[categoryId]?.length === participantIds.length ? [] : participantIds,
+    }))
+  }
+
+  const bulkCheckInCategory = async (categoryId: string) => {
+    const selectedIds = selectedByCategory[categoryId] ?? []
+    const pending = (pendingByCategory.get(categoryId) ?? []).filter((participant) => selectedIds.includes(participant.id))
+    if (!pending.length) return
+    setBulkSavingCategory(categoryId)
+    setError('')
+    setMessage('')
+    const { data: authData, error: authError } = await supabase.auth.getUser()
+    if (authError || !authData.user) {
+      setError(authError?.message ?? 'Please sign in again before recording attendance.')
+      setBulkSavingCategory('')
+      return
+    }
+    const { error: insertError } = await supabase.from('attendance').upsert(
+      pending.map((participant) => ({
+        participant_id: participant.id,
+        checked_in_by: authData.user.id,
+        check_in_method: 'manual' as const,
+      })),
+      { onConflict: 'participant_id', ignoreDuplicates: true },
+    )
+    if (insertError) {
+      setError(insertError.message)
+    } else {
+      setMessage(`${pending.length} participant${pending.length === 1 ? '' : 's'} checked in for ${categoryName(categories, categoryId)}.`)
+      setSelectedByCategory((current) => ({ ...current, [categoryId]: [] }))
+      await loadData()
+    }
+    setBulkSavingCategory('')
+  }
+
   function exportCsv() {
     const categoryOrder = new Map(categories.map((item, index) => [item.id, index]))
     const orderedParticipants = [...participants].sort((a, b) => {
@@ -243,6 +294,30 @@ export default function AttendanceManagement() {
           </select>
         </div>
 
+        {!loading && (
+          <div className="attendance-category-bulk">
+            {categories.map((item) => {
+              const pending = pendingByCategory.get(item.id) ?? []
+              const selected = selectedByCategory[item.id] ?? []
+              const allSelected = pending.length > 0 && selected.length === pending.length
+              return (
+                <div className="attendance-category-bulk-card" key={item.id}>
+                  <div className="attendance-category-bulk-info">
+                    <strong>{item.name}</strong>
+                    <span>{pending.length} awaiting check-in</span>
+                  </div>
+                  <label className="attendance-select-all">
+                    <input type="checkbox" checked={allSelected} disabled={!pending.length || bulkSavingCategory === item.id} onChange={() => toggleCategorySelection(item.id, pending.map((participant) => participant.id))} />
+                    Select all
+                  </label>
+                  <button type="button" className="button-primary attendance-bulk-checkin" disabled={!selected.length || bulkSavingCategory === item.id} onClick={() => void bulkCheckInCategory(item.id)}>
+                    {bulkSavingCategory === item.id ? 'Checking in…' : `Check in selected (${selected.length})`}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
         {loading ? <p className="attendance-empty">Loading attendance…</p> : activeParticipants.length === 0 ? <p className="attendance-empty">No participants match these filters.</p> : (
           <div className="attendance-table-wrap"><table className="attendance-table">
             <thead><tr><th>Participant / IC</th><th>Category</th><th>Status</th><th>Arrival time</th><th><span className="sr-only">Action</span></th></tr></thead>

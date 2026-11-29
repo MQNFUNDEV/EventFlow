@@ -271,3 +271,37 @@
 .attendance-table td:first-child .attendance-participant-code {
   margin-top: 3px;
 }
+
+
+.attendance-category-bulk {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+  margin: 4px 0 18px;
+}
+.attendance-category-bulk-card {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 13px;
+  border: 1px solid #e7ebf2;
+  border-radius: 9px;
+  background: #fbfcfe;
+}
+.attendance-category-bulk-info {
+  display: grid;
+  flex: 1 1 100%;
+  gap: 3px;
+}
+.attendance-category-bulk-info strong { color: #263246; font-size: 13px; }
+.attendance-category-bulk-info span { color: #778196; font-size: 11px; }
+.attendance-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #596579;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.attendance-bulk-checkin { min-height: 34px; padding: 0 10px; font-size: 11px; }
