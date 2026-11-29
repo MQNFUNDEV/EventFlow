@@ -436,7 +436,7 @@ export default function ParticipantManagement({
             .eq('id', editingId)
             .select('id')
             .maybeSingle()
-        : { error: null }
+        : { error: null, data: existingParticipant ? { id: editingId } : null }
       : await supabase
           .from('participants')
           .insert({
