@@ -32,13 +32,37 @@ function csvCell(value: string | null | undefined) {
   return `"${(value ?? '').replaceAll('"', '""')}"`
 }
 
-async function fetchAllPages<T>(fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<{ data: T[]; error: { message: string } | null }> {
-  const rows: T[] = []
-  for (let offset = 0; ; offset += 1000) {
-    const { data, error } = await fetchPage(offset, offset + 999)
+async function fetchActiveParticipants(): Promise<{ data: Participant[]; error: { message: string } | null }> {
+  const rows: Participant[] = []
+  let cursor: string | null = null
+  for (;;) {
+    let query = supabase.from('participants')
+      .select('id, participant_code, full_name, email, phone, ic_number, category, is_active')
+      .eq('is_active', true).order('id').limit(1000)
+    if (cursor) query = query.gt('id', cursor)
+    const { data, error } = await query
     if (error) return { data: rows, error }
-    rows.push(...(data ?? []))
-    if (!data || data.length < 1000) return { data: rows, error: null }
+    const page = (data ?? []) as Participant[]
+    rows.push(...page)
+    if (page.length < 1000) return { data: rows, error: null }
+    cursor = page[page.length - 1].id
+  }
+}
+
+async function fetchAttendanceRows(): Promise<{ data: CheckIn[]; error: { message: string } | null }> {
+  const rows: CheckIn[] = []
+  let cursor: string | null = null
+  for (;;) {
+    let query = supabase.from('attendance')
+      .select('participant_id, checked_in_at, checked_in_by, check_in_method')
+      .order('participant_id').limit(1000)
+    if (cursor) query = query.gt('participant_id', cursor)
+    const { data, error } = await query
+    if (error) return { data: rows, error }
+    const page = (data ?? []) as CheckIn[]
+    rows.push(...page)
+    if (page.length < 1000) return { data: rows, error: null }
+    cursor = page[page.length - 1].participant_id
   }
 }
 
@@ -61,8 +85,8 @@ export default function AttendanceManagement() {
   const loadData = useCallback(async () => {
     setError('')
     const [participantResult, checkInResult] = await Promise.all([
-      fetchAllPages<Participant>((from, to) => supabase.from('participants').select('id, participant_code, full_name, email, phone, ic_number, category, is_active').eq('is_active', true).order('full_name').order('id').range(from, to)),
-      fetchAllPages<CheckIn>((from, to) => supabase.from('attendance').select('participant_id, checked_in_at, checked_in_by, check_in_method').order('checked_in_at', { ascending: false }).order('participant_id').range(from, to)),
+      fetchActiveParticipants(),
+      fetchAttendanceRows(),
     ])
     if (participantResult.error) setError(participantResult.error.message)
     else setParticipants(participantResult.data)
@@ -82,24 +106,12 @@ export default function AttendanceManagement() {
       const savedCodes = Array.isArray(savedRule?.allowed_codes) ? savedRule.allowed_codes.filter((code): code is string => typeof code === 'string' && /^\d{2}$/.test(code)) : DEFAULT_IC_REGION_RULE.allowed_codes
       setIcRegionRule({ enabled: typeof savedRule?.enabled === 'boolean' ? savedRule.enabled : DEFAULT_IC_REGION_RULE.enabled, allowed_codes: savedCodes.length ? savedCodes : DEFAULT_IC_REGION_RULE.allowed_codes })
     })
-    async function initialLoad() {
-      const [participantResult, checkInResult] = await Promise.all([
-        fetchAllPages<Participant>((from, to) => supabase.from('participants').select('id, participant_code, full_name, email, phone, ic_number, category, is_active').eq('is_active', true).order('full_name').order('id').range(from, to)),
-        fetchAllPages<CheckIn>((from, to) => supabase.from('attendance').select('participant_id, checked_in_at, checked_in_by, check_in_method').order('checked_in_at', { ascending: false }).order('participant_id').range(from, to)),
-      ])
-      if (cancelled) return
-      if (participantResult.error) setError(participantResult.error.message)
-      else setParticipants(participantResult.data)
-      const checkInLoadError = checkInResult.error
-      if (checkInLoadError) setError((current) => current ? `${current} ${checkInLoadError.message}` : checkInLoadError.message)
-      else setCheckIns(checkInResult.data)
-      setLoading(false)
-    }
-    void initialLoad()
+    void loadData()
     return () => { cancelled = true }
-  }, [])
+  }, [loadData])
 
   useEffect(() => {
+    let hasSubscribed = false
     const channel = supabase
       .channel('eventflow-attendance-sync')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'participants' }, () => {
@@ -118,8 +130,11 @@ export default function AttendanceManagement() {
         })
       })
       .subscribe((status) => {
-        // Always reload from the same Postgres tables after subscribing or reconnecting.
-        if (status === 'SUBSCRIBED') void loadData()
+        // The initial load is started once above; only reconnects need another read.
+        if (status === 'SUBSCRIBED') {
+          if (hasSubscribed) void loadData()
+          hasSubscribed = true
+        }
       })
 
     return () => {
@@ -130,8 +145,13 @@ export default function AttendanceManagement() {
   // Reconcile attendance and participant records when the Front Desk/Admin
   // tab regains focus, resumes from sleep, or misses a Realtime notification.
   useEffect(() => {
+    let lastRefreshAt = 0
     const refreshSharedData = () => {
-      if (document.visibilityState === 'visible') void loadData()
+      if (document.visibilityState !== 'visible') return
+      const now = Date.now()
+      if (now - lastRefreshAt < 1000) return
+      lastRefreshAt = now
+      void loadData()
     }
     window.addEventListener('focus', refreshSharedData)
     document.addEventListener('visibilitychange', refreshSharedData)
