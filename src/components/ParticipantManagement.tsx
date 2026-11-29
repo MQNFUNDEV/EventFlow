@@ -110,6 +110,60 @@ async function fetchAllPages<T>(fetchPage: (from: number, to: number) => Promise
   }
 }
 
+async function fetchAllImportRows(): Promise<{ data: ImportSourceRow[]; error: { message: string } | null }> {
+  const rows: ImportSourceRow[] = []
+  let cursor: { source_row_number: number; id: string } | null = null
+  for (;;) {
+    let query = supabase.from('participant_import_rows')
+      .select('id, batch_id, participant_id, source_row_number, source_data, source_name, source_ic, issue_types')
+      .order('source_row_number').order('id').limit(1000)
+    if (cursor) {
+      query = query.or(`source_row_number.gt.${cursor.source_row_number},and(source_row_number.eq.${cursor.source_row_number},id.gt.${cursor.id})`)
+    }
+    const { data, error } = await query
+    if (error) return { data: rows, error }
+    const page = (data ?? []) as ImportSourceRow[]
+    rows.push(...page)
+    if (page.length < 1000) return { data: rows, error: null }
+    const last = page[page.length - 1]
+    cursor = { source_row_number: last.source_row_number, id: last.id }
+  }
+}
+
+async function fetchAllAttendanceIds(): Promise<{ data: { participant_id: string }[]; error: { message: string } | null }> {
+  const rows: { participant_id: string }[] = []
+  let cursor: string | null = null
+  for (;;) {
+    let query = supabase.from('attendance').select('participant_id').order('participant_id').limit(1000)
+    if (cursor) query = query.gt('participant_id', cursor)
+    const { data, error } = await query
+    if (error) return { data: rows, error }
+    const page = data ?? []
+    rows.push(...page)
+    if (page.length < 1000) return { data: rows, error: null }
+    cursor = page[page.length - 1].participant_id
+  }
+}
+
+async function fetchAllParticipantsByCreatedAt(): Promise<{ data: Participant[]; error: { message: string } | null }> {
+  const rows: Participant[] = []
+  let cursor: { created_at: string; id: string } | null = null
+  for (;;) {
+    let query = supabase.from('participants')
+      .select('*').order('created_at', { ascending: false }).order('id').limit(1000)
+    if (cursor) {
+      query = query.or(`created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.gt.${cursor.id})`)
+    }
+    const { data, error } = await query
+    if (error) return { data: rows, error }
+    const page = (data ?? []) as Participant[]
+    rows.push(...page)
+    if (page.length < 1000) return { data: rows, error: null }
+    const last = page[page.length - 1]
+    cursor = { created_at: last.created_at, id: last.id }
+  }
+}
+
 export default function ParticipantManagement({
   currentRole,
   eventName,
@@ -163,7 +217,7 @@ export default function ParticipantManagement({
 
   const loadImportHistory = useCallback(async () => {
     const [rowsResult, batchesResult] = await Promise.all([
-      fetchAllPages<ImportSourceRow>((from, to) => supabase.from('participant_import_rows').select('*').order('source_row_number').range(from, to)),
+      fetchAllImportRows(),
       fetchAllPages<ImportBatch>((from, to) => supabase.from('participant_import_batches').select('*').order('created_at', { ascending: false }).range(from, to)),
     ])
     if (rowsResult.error) setError(rowsResult.error.message)
@@ -175,8 +229,8 @@ export default function ParticipantManagement({
 
   const loadParticipants = useCallback(async (): Promise<Participant[] | null> => {
     const [participantResult, attendanceResult] = await Promise.all([
-      fetchAllPages<Participant>((from, to) => supabase.from('participants').select('*').order('created_at', { ascending: false }).order('id').range(from, to)),
-      fetchAllPages<{ participant_id: string }>((from, to) => supabase.from('attendance').select('participant_id').range(from, to)),
+      fetchAllParticipantsByCreatedAt(),
+      fetchAllAttendanceIds(),
     ])
     if (participantResult.error) setError(participantResult.error.message)
     else { setParticipants(participantResult.data); setError('') }
@@ -201,7 +255,7 @@ export default function ParticipantManagement({
       if (attendanceResult.error) setError(attendanceResult.error.message)
       else setCheckedInIds(new Set(attendanceResult.data.map((item) => item.participant_id)))
       const [rowResult, batchResult] = await Promise.all([
-        fetchAllPages<ImportSourceRow>((from, to) => supabase.from('participant_import_rows').select('*').order('source_row_number').range(from, to)),
+        fetchAllImportRows(),
         fetchAllPages<ImportBatch>((from, to) => supabase.from('participant_import_batches').select('*').order('created_at', { ascending: false }).range(from, to)),
       ])
       if (!cancelled) {
@@ -217,30 +271,51 @@ export default function ParticipantManagement({
   }, [])
 
   useEffect(() => {
+    let hasSubscribed = false
+    let participantRefreshTimer: number | null = null
+    let importRefreshTimer: number | null = null
+    const scheduleParticipantRefresh = () => {
+      if (participantRefreshTimer !== null) window.clearTimeout(participantRefreshTimer)
+      participantRefreshTimer = window.setTimeout(() => {
+        participantRefreshTimer = null
+        void loadParticipants()
+      }, 300)
+    }
+    const scheduleImportRefresh = () => {
+      if (importRefreshTimer !== null) window.clearTimeout(importRefreshTimer)
+      importRefreshTimer = window.setTimeout(() => {
+        importRefreshTimer = null
+        void loadImportHistory()
+      }, 300)
+    }
     const channel = supabase
       .channel('eventflow-participant-directory')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'participants' }, () => {
-        void loadParticipants()
+        scheduleParticipantRefresh()
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, () => {
-        void loadParticipants()
+        scheduleParticipantRefresh()
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'participant_import_batches' }, () => {
-        void loadImportHistory()
+        scheduleImportRefresh()
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'participant_import_rows' }, () => {
-        void loadImportHistory()
+        scheduleImportRefresh()
       })
       .subscribe((status) => {
-        // A newly opened or reconnected Front Desk/Admin session immediately
-        // reconciles its local view against the shared database.
+        // The initial screen load already runs above. Reconcile only on reconnect.
         if (status === 'SUBSCRIBED') {
-          void loadParticipants()
-          void loadImportHistory()
+          if (hasSubscribed) {
+            scheduleParticipantRefresh()
+            scheduleImportRefresh()
+          }
+          hasSubscribed = true
         }
       })
 
     return () => {
+      if (participantRefreshTimer !== null) window.clearTimeout(participantRefreshTimer)
+      if (importRefreshTimer !== null) window.clearTimeout(importRefreshTimer)
       void supabase.removeChannel(channel)
     }
   }, [loadParticipants, loadImportHistory])
@@ -248,8 +323,12 @@ export default function ParticipantManagement({
   // Reconcile after tab switches, laptop wake, network recovery, and as a
   // fallback if a browser misses a Realtime event while it is suspended.
   useEffect(() => {
+    let lastRefreshAt = 0
     const refreshSharedData = () => {
       if (document.visibilityState !== 'visible') return
+      const now = Date.now()
+      if (now - lastRefreshAt < 1000) return
+      lastRefreshAt = now
       void loadParticipants()
       void loadImportHistory()
     }
